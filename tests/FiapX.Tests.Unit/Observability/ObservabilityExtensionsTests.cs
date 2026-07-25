@@ -122,7 +122,7 @@ public sealed class ObservabilityExtensionsTests
     }
 
     [TestMethod]
-    public void AddObservability_ShouldFailProviderResolution_WhenApiKeyIsSetWithoutEndpoint()
+    public void AddObservability_ShouldNotRegisterTelemetryProviders_WhenApiKeyIsSetWithoutEndpoint()
     {
         var builder = CreateBuilder(new Dictionary<string, string?>
         {
@@ -131,19 +131,10 @@ public sealed class ObservabilityExtensionsTests
 
         builder.AddObservability(ObservabilityProfile.Api);
 
-        Exception? caught = null;
-        try
-        {
-            using var host = builder.Build();
-            host.Services.GetRequiredService<TracerProvider>();
-        }
-        catch (Exception exception)
-        {
-            caught = exception;
-        }
-
-        Assert.IsNotNull(caught);
-        Assert.IsInstanceOfType<UriFormatException>(GetInnermost(caught));
+        using var host = builder.Build();
+        Assert.IsNull(host.Services.GetService<TracerProvider>());
+        Assert.IsNull(host.Services.GetService<MeterProvider>());
+        Assert.IsFalse(HasOpenTelemetryLoggerProvider(host));
     }
 
     private static HostApplicationBuilder CreateBuilder(Dictionary<string, string?> configuration)
@@ -160,12 +151,4 @@ public sealed class ObservabilityExtensionsTests
     private static bool HasOpenTelemetryLoggerProvider(IHost host) =>
         host.Services.GetServices<ILoggerProvider>()
             .Any(provider => provider.GetType().Name == "OpenTelemetryLoggerProvider");
-
-    private static Exception GetInnermost(Exception exception)
-    {
-        while (exception.InnerException is not null)
-            exception = exception.InnerException;
-
-        return exception;
-    }
 }

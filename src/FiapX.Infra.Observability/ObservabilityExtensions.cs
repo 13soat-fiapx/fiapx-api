@@ -26,9 +26,9 @@ public static class ObservabilityExtensions
             .GetSection(AppInfoOptions.SectionName)
             .Get<AppInfoOptions>() ?? new AppInfoOptions();
 
-        if (string.IsNullOrWhiteSpace(datadog.ApiKey))
+        if (string.IsNullOrWhiteSpace(datadog.ApiKey) || string.IsNullOrWhiteSpace(datadog.OtlpEndpoint))
         {
-            Console.WriteLine("Observability disabled: Datadog API key not configured");
+            Console.WriteLine("Observability disabled: Datadog API key or OTLP endpoint not configured");
             return builder;
         }
 
