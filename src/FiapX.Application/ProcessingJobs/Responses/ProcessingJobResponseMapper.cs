@@ -1,5 +1,4 @@
 using FiapX.Application.ProcessingJobs.Results;
-using FiapX.Domain.Files;
 using FiapX.Domain.ProcessingJobs;
 using FiapX.Domain.Storage;
 
