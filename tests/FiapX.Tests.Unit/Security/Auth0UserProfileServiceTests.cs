@@ -74,7 +74,7 @@ public sealed class Auth0UserProfileServiceTests
         var exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
             () => service.GetCurrentUserAsync(TestContext.CancellationTokenSource.Token));
 
-        StringAssert.Contains(exception.Message, "500");
+        Assert.Contains("500", exception.Message);
     }
 
     [TestMethod]

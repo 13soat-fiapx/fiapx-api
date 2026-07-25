@@ -280,7 +280,7 @@ public sealed class ProcessingJobAppServiceObservabilityTests
             TestContext.CancellationTokenSource.Token);
 
         Assert.AreSame(processingJob, result);
-        Assert.AreEqual(0, _loggerMock.EntriesOf(LogLevel.Warning).Count);
+        Assert.IsEmpty(_loggerMock.EntriesOf(LogLevel.Warning));
     }
 
     #endregion
@@ -470,7 +470,7 @@ public sealed class ProcessingJobAppServiceObservabilityTests
 
         Assert.AreEqual(ProcessingStatus.Queued, result.Status);
         Assert.AreEqual(0, meterListener.TotalFor("videos.uploaded"));
-        Assert.AreEqual(0, meterListener.MeasurementsFor("videos.status_transitions").Count);
+        Assert.IsEmpty(meterListener.MeasurementsFor("videos.status_transitions"));
     }
 
     #endregion

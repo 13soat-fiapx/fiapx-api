@@ -16,7 +16,7 @@ namespace FiapX.Tests.Integration.Tests.ProcessingJobs;
 [TestClass]
 [TestCategory("ProcessingJobs")]
 [TestCategory("Integration")]
-public sealed class ProcessingJobsControllerTests
+public sealed partial class ProcessingJobsControllerTests
 {
     public TestContext TestContext { get; set; } = null!;
 
@@ -103,7 +103,7 @@ public sealed class ProcessingJobsControllerTests
         var traceparent = headersElement.GetProperty("traceparent").GetString();
         IsNotNull(traceparent);
         IsTrue(
-            Regex.IsMatch(traceparent, "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"),
+            MyRegex().IsMatch(traceparent),
             $"Traceparent '{traceparent}' não está no formato W3C.");
     }
 
@@ -152,4 +152,7 @@ public sealed class ProcessingJobsControllerTests
 
         return null;
     }
+
+    [GeneratedRegex("^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")]
+    private static partial Regex MyRegex();
 }

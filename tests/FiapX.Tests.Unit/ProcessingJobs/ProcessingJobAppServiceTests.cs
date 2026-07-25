@@ -198,7 +198,7 @@ public sealed class ProcessingJobAppServiceTests
             },
             CancellationToken.None);
 
-        Assert.AreEqual(2, result.Items.Count);
+        Assert.HasCount(2, result.Items);
         Assert.AreEqual(2, result.Page);
         Assert.AreEqual(10, result.Size);
         Assert.AreEqual(12, result.Total);

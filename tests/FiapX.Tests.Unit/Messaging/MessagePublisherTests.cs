@@ -18,7 +18,7 @@ namespace FiapX.Tests.Unit.Messaging;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class MessagePublisherTests
+public sealed partial class MessagePublisherTests
 {
     private const string QueueName = "fiapx-dev-video-processing-requested";
     private const string QueueUrl = $"http://sqs.local/000000000000/{QueueName}";
@@ -94,7 +94,7 @@ public sealed class MessagePublisherTests
 
         var envelope = DeserializeCapturedEnvelope();
         Assert.IsTrue(
-            Regex.IsMatch(envelope.Headers.Traceparent, TraceparentPattern),
+            MyRegex().IsMatch(envelope.Headers.Traceparent),
             $"Traceparent '{envelope.Headers.Traceparent}' não está no formato W3C.");
     }
 
@@ -116,9 +116,9 @@ public sealed class MessagePublisherTests
         }
 
         var envelope = DeserializeCapturedEnvelope();
-        StringAssert.Contains(
-            envelope.Headers.Traceparent,
+        Assert.Contains(
             parentActivity.TraceId.ToString(),
+            envelope.Headers.Traceparent,
             "O traceparent publicado deve pertencer ao trace da activity corrente.");
     }
 
@@ -160,7 +160,7 @@ public sealed class MessagePublisherTests
 
         var envelope = DeserializeCapturedEnvelope();
         Assert.IsNotNull(envelope.Headers.Baggage);
-        StringAssert.Contains(envelope.Headers.Baggage, "tenant=fiap-x");
+        Assert.Contains("tenant=fiap-x", envelope.Headers.Baggage);
     }
 
     [TestMethod]
@@ -213,4 +213,7 @@ public sealed class MessagePublisherTests
     };
 
     private sealed record UnknownMessage;
+
+    [GeneratedRegex(TraceparentPattern)]
+    private static partial Regex MyRegex();
 }
