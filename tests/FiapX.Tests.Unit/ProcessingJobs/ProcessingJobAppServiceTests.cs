@@ -147,6 +147,64 @@ public sealed class ProcessingJobAppServiceTests
     }
 
     [TestMethod]
+    public async Task CreateAsync_ShouldThrowConflict_WhenReplayedJobIsNoLongerUploadPending()
+    {
+        var request = BuildCreateRequest();
+        var existingProcessingJob = BuildProcessingJob(Guid.NewGuid(), request, "idempotency-1");
+        existingProcessingJob.ConfirmUpload();
+
+        _processingJobRepositoryMock
+            .Setup(repository => repository.GetByIdempotencyKeyAsync(UserId, "idempotency-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existingProcessingJob);
+
+        await Assert.ThrowsExactlyAsync<ConflictException>(
+            () => _service.CreateAsync(request, "idempotency-1", CancellationToken.None));
+
+        _storageServiceMock.Verify(
+            storage => storage.CreatePresignedUploadAsync(
+                It.IsAny<Guid>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [TestMethod]
+    public async Task ListAsync_ShouldReturnPagedResult_WithUserJobsAndTotal()
+    {
+        var request = BuildCreateRequest();
+        var jobs = new List<ProcessingJob>
+        {
+            BuildProcessingJob(Guid.NewGuid(), request),
+            BuildProcessingJob(Guid.NewGuid(), request),
+        };
+
+        _processingJobRepositoryMock
+            .Setup(repository => repository.ListByUserAsync(
+                UserId, ProcessingStatus.UploadPending, 2, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(jobs);
+
+        _processingJobRepositoryMock
+            .Setup(repository => repository.CountByUserAsync(
+                UserId, ProcessingStatus.UploadPending, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(12);
+
+        var result = await _service.ListAsync(
+            new ListProcessingJobsRequest
+            {
+                Status = ProcessingStatus.UploadPending,
+                Page = 2,
+                Size = 10,
+            },
+            CancellationToken.None);
+
+        Assert.AreEqual(2, result.Items.Count);
+        Assert.AreEqual(2, result.Page);
+        Assert.AreEqual(10, result.Size);
+        Assert.AreEqual(12, result.Total);
+    }
+
+    [TestMethod]
     public async Task CompleteUploadAsync_ShouldMarkProcessingJobAsFailed_WhenPublishFails()
     {
         var request = BuildCreateRequest();
