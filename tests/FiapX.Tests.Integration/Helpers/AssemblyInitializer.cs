@@ -3,26 +3,26 @@ namespace FiapX.Tests.Integration.Helpers;
 [TestClass]
 public static class AssemblyInitializer
 {
-    private static TestAwsClientContainer _awsContainer = null!;
+    public static TestAwsClientContainer AwsContainer { get; private set; } = null!;
 
     public static ApplicationFactory Factory { get; private set; } = null!;
 
     [AssemblyInitialize]
     public static async Task Setup(TestContext _)
     {
-        _awsContainer = new TestAwsClientContainer();
-        await _awsContainer.StartAsync();
+        // Observabilidade desligada nos testes
+        Environment.SetEnvironmentVariable("Datadog__ApiKey", " ");
 
-        Factory = new ApplicationFactory(_awsContainer);
+        AwsContainer = new TestAwsClientContainer();
+        await AwsContainer.StartAsync();
+
+        Factory = new ApplicationFactory(AwsContainer);
     }
 
     [AssemblyCleanup]
     public static async Task Cleanup()
     {
-        if (Factory is not null)
-            await Factory.DisposeAsync();
-
-        if (_awsContainer is not null)
-            await _awsContainer.DisposeAsync();
+        await Factory.DisposeAsync();
+        await AwsContainer.DisposeAsync();
     }
 }

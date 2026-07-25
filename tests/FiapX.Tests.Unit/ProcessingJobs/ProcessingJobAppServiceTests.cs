@@ -8,6 +8,7 @@ using FiapX.Application.ProcessingJobs.Services;
 using FiapX.Domain.Base.Exceptions;
 using FiapX.Domain.ProcessingJobs;
 using FiapX.Domain.Storage;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace FiapX.Tests.Unit.ProcessingJobs;
@@ -23,6 +24,7 @@ public sealed class ProcessingJobAppServiceTests
     private Mock<IStorageService> _storageServiceMock = null!;
     private Mock<IMessagePublisher> _messagePublisherMock = null!;
     private Mock<ICurrentUserService> _currentUserServiceMock = null!;
+    private Mock<IUserProfileService> _userProfileServiceMock = null!;
     private ProcessingJobAppService _service = null!;
 
     [TestInitialize]
@@ -32,16 +34,17 @@ public sealed class ProcessingJobAppServiceTests
         _storageServiceMock = new Mock<IStorageService>(MockBehavior.Strict);
         _messagePublisherMock = new Mock<IMessagePublisher>(MockBehavior.Strict);
         _currentUserServiceMock = new Mock<ICurrentUserService>(MockBehavior.Strict);
+        _userProfileServiceMock = new Mock<IUserProfileService>(MockBehavior.Strict);
 
         _currentUserServiceMock.SetupGet(currentUser => currentUser.UserId).Returns(UserId);
-        _currentUserServiceMock.SetupGet(currentUser => currentUser.UserName).Returns(UserName);
-        _currentUserServiceMock.SetupGet(currentUser => currentUser.UserEmail).Returns(UserEmail);
 
         _service = new ProcessingJobAppService(
             _processingJobRepositoryMock.Object,
             _storageServiceMock.Object,
             _messagePublisherMock.Object,
-            _currentUserServiceMock.Object);
+            _currentUserServiceMock.Object,
+            _userProfileServiceMock.Object,
+            NullLogger<ProcessingJobAppService>.Instance);
     }
 
     [TestMethod]
@@ -53,6 +56,10 @@ public sealed class ProcessingJobAppServiceTests
         _processingJobRepositoryMock
             .Setup(repository => repository.GetByIdempotencyKeyAsync(UserId, "idempotency-1", It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessingJob?)null);
+
+        _userProfileServiceMock
+            .Setup(service => service.GetCurrentUserAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserProfile(UserId, UserName, UserEmail));
 
         _storageServiceMock
             .Setup(storage => storage.CreatePresignedUploadAsync(
@@ -72,6 +79,8 @@ public sealed class ProcessingJobAppServiceTests
 
         Assert.IsNotNull(savedProcessingJob);
         Assert.AreEqual(savedProcessingJob.Id, result.ProcessingJob.Id);
+        Assert.AreEqual(UserName, savedProcessingJob.UserName);
+        Assert.AreEqual(UserEmail, savedProcessingJob.UserEmail);
         Assert.AreEqual("idempotency-1", savedProcessingJob.IdempotencyKey);
         Assert.AreEqual(ProcessingStatus.UploadPending, savedProcessingJob.Status);
         Assert.AreEqual(request.InputFile.OriginalFileName, result.Upload.S3Object.Key.Split('/').Last());
@@ -138,6 +147,64 @@ public sealed class ProcessingJobAppServiceTests
     }
 
     [TestMethod]
+    public async Task CreateAsync_ShouldThrowConflict_WhenReplayedJobIsNoLongerUploadPending()
+    {
+        var request = BuildCreateRequest();
+        var existingProcessingJob = BuildProcessingJob(Guid.NewGuid(), request, "idempotency-1");
+        existingProcessingJob.ConfirmUpload();
+
+        _processingJobRepositoryMock
+            .Setup(repository => repository.GetByIdempotencyKeyAsync(UserId, "idempotency-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existingProcessingJob);
+
+        await Assert.ThrowsExactlyAsync<ConflictException>(
+            () => _service.CreateAsync(request, "idempotency-1", CancellationToken.None));
+
+        _storageServiceMock.Verify(
+            storage => storage.CreatePresignedUploadAsync(
+                It.IsAny<Guid>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [TestMethod]
+    public async Task ListAsync_ShouldReturnPagedResult_WithUserJobsAndTotal()
+    {
+        var request = BuildCreateRequest();
+        var jobs = new List<ProcessingJob>
+        {
+            BuildProcessingJob(Guid.NewGuid(), request),
+            BuildProcessingJob(Guid.NewGuid(), request),
+        };
+
+        _processingJobRepositoryMock
+            .Setup(repository => repository.ListByUserAsync(
+                UserId, ProcessingStatus.UploadPending, 2, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(jobs);
+
+        _processingJobRepositoryMock
+            .Setup(repository => repository.CountByUserAsync(
+                UserId, ProcessingStatus.UploadPending, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(12);
+
+        var result = await _service.ListAsync(
+            new ListProcessingJobsRequest
+            {
+                Status = ProcessingStatus.UploadPending,
+                Page = 2,
+                Size = 10,
+            },
+            CancellationToken.None);
+
+        Assert.HasCount(2, result.Items);
+        Assert.AreEqual(2, result.Page);
+        Assert.AreEqual(10, result.Size);
+        Assert.AreEqual(12, result.Total);
+    }
+
+    [TestMethod]
     public async Task CompleteUploadAsync_ShouldMarkProcessingJobAsFailed_WhenPublishFails()
     {
         var request = BuildCreateRequest();
@@ -156,7 +223,7 @@ public sealed class ProcessingJobAppServiceTests
             .ReturnsAsync(new S3ObjectMetadata
             {
                 SizeBytes = request.InputFile.SizeBytes,
-                Checksum = request.InputFile.Checksum
+                Checksum = request.InputFile.Checksum,
             });
 
         _processingJobRepositoryMock
@@ -176,7 +243,7 @@ public sealed class ProcessingJobAppServiceTests
                 new CompleteProcessingJobUploadRequest
                 {
                     SizeBytes = request.InputFile.SizeBytes,
-                    Checksum = request.InputFile.Checksum
+                    Checksum = request.InputFile.Checksum,
                 },
                 CancellationToken.None));
 
@@ -205,7 +272,7 @@ public sealed class ProcessingJobAppServiceTests
             .ReturnsAsync(new S3ObjectMetadata
             {
                 SizeBytes = request.InputFile.SizeBytes,
-                Checksum = request.InputFile.Checksum
+                Checksum = request.InputFile.Checksum,
             });
 
         var result = await _service.CompleteUploadAsync(
@@ -213,7 +280,7 @@ public sealed class ProcessingJobAppServiceTests
             new CompleteProcessingJobUploadRequest
             {
                 SizeBytes = request.InputFile.SizeBytes,
-                Checksum = request.InputFile.Checksum
+                Checksum = request.InputFile.Checksum,
             },
             "completion-key-1",
             CancellationToken.None);
@@ -239,8 +306,8 @@ public sealed class ProcessingJobAppServiceTests
                 OriginalFileName = "video.mp4",
                 ContentType = "video/mp4",
                 SizeBytes = 1024,
-                Checksum = "abc123"
-            }
+                Checksum = "abc123",
+            },
         };
     }
 
@@ -285,9 +352,9 @@ public sealed class ProcessingJobAppServiceTests
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15),
             Headers = new Dictionary<string, string>
             {
-                ["Content-Type"] = contentType
+                ["Content-Type"] = contentType,
             },
-            S3Object = new S3ObjectReference("fiapx-input", $"uploads/{processingJobId}/{originalFileName}")
+            S3Object = new S3ObjectReference("fiapx-input", $"uploads/{processingJobId}/{originalFileName}"),
         };
     }
 }

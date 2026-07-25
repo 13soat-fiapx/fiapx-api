@@ -19,9 +19,10 @@ aws:
 
 auth:
   enabled: true
+  userInfoEndpoint: https://dev-oq5eot5o33s27xpo.us.auth0.com/userinfo
 
 storage:
-  bucketName: ""
+  bucketName: "fiapx-dev-web-499509007072"
   uploadUrlExpirationMinutes: 15
   downloadUrlExpirationMinutes: 5
 
@@ -30,6 +31,9 @@ tables:
 
 queueNames:
   VideoProcessingRequested: video-processing-requested
+
+datadog:
+  otlpEndpoint: "https://otlp.us5.datadoghq.com"
 
 secrets:
   clusterSecretStore: fiapx-aws-secrets

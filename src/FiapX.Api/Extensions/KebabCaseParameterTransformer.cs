@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Routing;
 using System.Text.RegularExpressions;
 
 namespace FiapX.Api.Extensions;

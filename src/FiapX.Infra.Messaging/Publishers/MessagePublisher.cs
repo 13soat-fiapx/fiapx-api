@@ -4,6 +4,8 @@ using FiapX.Application.Abstractions.Messaging;
 using FiapX.Application.ProcessingJobs.Messages;
 using FiapX.Infra.Messaging.Helpers;
 using FiapX.Infra.Messaging.Models;
+using FiapX.Infra.Observability.Messaging;
+using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,7 +14,8 @@ namespace FiapX.Infra.Messaging.Publishers;
 
 public sealed class MessagePublisher(
     IAmazonSQS sqsClient,
-    QueueUrlResolver queueUrlResolver) : IMessagePublisher
+    QueueUrlResolver queueUrlResolver,
+    ILogger<MessagePublisher> logger) : IMessagePublisher
 {
     private const string Source = "fiapx-api";
     private const string EventVersion = "1.0";
@@ -26,6 +29,11 @@ public sealed class MessagePublisher(
     {
         var eventMetadata = ResolveEventMetadata(typeof(TMessage));
         var queueUrl = await queueUrlResolver.ResolveAsync(eventMetadata.QueueLogicalName, cancellationToken);
+        var queueName = queueUrl.Split('/')[^1];
+
+        using var activity = MessageTracing.StartProducerActivity(queueName);
+        if (message is VideoProcessingRequestedMessage requestedMessage)
+            activity?.SetTag("video.id", requestedMessage.ProcessingJobId);
 
         var envelope = new MessageBase<TMessage>
         {
@@ -38,6 +46,12 @@ public sealed class MessagePublisher(
             QueueUrl = queueUrl,
             MessageBody = JsonSerializer.Serialize(envelope, _serializerOptions)
         }, cancellationToken);
+
+        logger.LogInformation(
+            "Published {EventType} event {EventId} to queue {QueueName}",
+            envelope.Headers.EventType,
+            envelope.Headers.EventId,
+            queueName);
     }
 
     private static EventHeaders BuildHeaders(string eventType)

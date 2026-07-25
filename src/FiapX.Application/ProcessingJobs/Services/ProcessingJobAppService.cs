@@ -1,13 +1,16 @@
 using FiapX.Application.Abstractions.Auth;
 using FiapX.Application.Abstractions.Messaging;
 using FiapX.Application.Abstractions.Storage;
+using FiapX.Application.Observability;
 using FiapX.Application.ProcessingJobs.Messages;
 using FiapX.Application.ProcessingJobs.Repositories;
 using FiapX.Application.ProcessingJobs.Requests;
+using FiapX.Application.ProcessingJobs.Responses;
 using FiapX.Application.ProcessingJobs.Results;
-using FiapX.Application.Utils;
 using FiapX.Domain.Base.Exceptions;
 using FiapX.Domain.ProcessingJobs;
+using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 
 namespace FiapX.Application.ProcessingJobs.Services;
 
@@ -15,7 +18,9 @@ public sealed class ProcessingJobAppService(
     IProcessingJobRepository processingJobRepository,
     IStorageService storageService,
     IMessagePublisher messagePublisher,
-    ICurrentUserService currentUserService) : IAppService
+    ICurrentUserService currentUserService,
+    IUserProfileService userProfileService,
+    ILogger<ProcessingJobAppService> logger)
 {
     public Task<CreatedProcessingJobResult> CreateAsync(
         CreateProcessingJobRequest request,
@@ -39,7 +44,9 @@ public sealed class ProcessingJobAppService(
                 return await ReplayCreateAsync(existingJob, request, cancellationToken);
         }
 
+        var currentUser = await userProfileService.GetCurrentUserAsync(cancellationToken);
         var processingJobId = Guid.NewGuid();
+        Activity.Current?.SetTag("video.id", processingJobId);
 
         var upload = await storageService.CreatePresignedUploadAsync(
             processingJobId,
@@ -56,9 +63,9 @@ public sealed class ProcessingJobAppService(
 
         var processingJob = ProcessingJob.Create(
             processingJobId,
-            currentUserService.UserId,
-            currentUserService.UserName,
-            currentUserService.UserEmail,
+            currentUser.Id,
+            RequireProfileValue(currentUser.Name, "name"),
+            RequireProfileValue(currentUser.Email, "email"),
             inputFile,
             normalizedIdempotencyKey,
             request.Description,
@@ -66,6 +73,11 @@ public sealed class ProcessingJobAppService(
             request.ClientReference);
 
         await processingJobRepository.SaveAsync(processingJob, cancellationToken);
+
+        RecordStatusTransition(ProcessingStatus.UploadPending);
+        logger.LogInformation(
+            "Processing job {ProcessingJobId} created and waiting for upload",
+            processingJob.Id);
 
         return new CreatedProcessingJobResult
         {
@@ -86,6 +98,8 @@ public sealed class ProcessingJobAppService(
         string? idempotencyKey,
         CancellationToken cancellationToken)
     {
+        Activity.Current?.SetTag("video.id", processingJobId);
+
         var processingJob = await GetProcessingJobAsync(processingJobId, cancellationToken);
         EnsureCurrentUserOwns(processingJob);
         var normalizedIdempotencyKey = NormalizeOptional(idempotencyKey);
@@ -95,21 +109,44 @@ public sealed class ProcessingJobAppService(
             cancellationToken);
 
         if (metadata is null)
+        {
+            logger.LogWarning(
+                "Upload confirmation rejected for processing job {ProcessingJobId} because the file was not found in storage",
+                processingJobId);
             throw new BusinessException("Uploaded file was not found in storage.");
+        }
 
         if (request.SizeBytes.HasValue && request.SizeBytes.Value != metadata.SizeBytes)
+        {
+            logger.LogWarning(
+                "Upload confirmation rejected for processing job {ProcessingJobId} because the stored size {StoredSizeBytes} does not match the informed size {InformedSizeBytes}",
+                processingJobId,
+                metadata.SizeBytes,
+                request.SizeBytes.Value);
             throw new BusinessException("Uploaded file size does not match the informed size.");
+        }
 
         if (!string.IsNullOrWhiteSpace(request.Checksum) &&
             !string.IsNullOrWhiteSpace(metadata.Checksum) &&
             !string.Equals(request.Checksum.Trim(), metadata.Checksum.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning(
+                "Upload confirmation rejected for processing job {ProcessingJobId} because the checksum does not match",
+                processingJobId);
             throw new BusinessException("Uploaded file checksum does not match the informed checksum.");
+        }
 
         if (processingJob.Status != ProcessingStatus.UploadPending)
         {
             if (normalizedIdempotencyKey is not null &&
                 processingJob.Status is ProcessingStatus.Queued or ProcessingStatus.Processing or ProcessingStatus.Succeeded)
+            {
+                logger.LogInformation(
+                    "Upload confirmation replayed for processing job {ProcessingJobId} already in status {Status}",
+                    processingJobId,
+                    processingJob.Status);
                 return processingJob;
+            }
 
             throw new ConflictException(
                 $"Invalid status for this operation. Expected: '{ProcessingStatus.UploadPending}'. Current: '{processingJob.Status}'.");
@@ -119,25 +156,45 @@ public sealed class ProcessingJobAppService(
 
         await processingJobRepository.SaveAsync(processingJob, cancellationToken);
 
+        AppMetrics.VideosUploaded.Add(1);
+        RecordStatusTransition(ProcessingStatus.Queued);
+        logger.LogInformation(
+            "Upload confirmed for processing job {ProcessingJobId}, publishing processing request",
+            processingJobId);
+
         try
         {
             await messagePublisher.PublishAsync(ToRequestedMessage(processingJob), cancellationToken);
         }
-        catch
+        catch (Exception publishException)
         {
+            logger.LogError(
+                publishException,
+                "Failed to publish processing request for processing job {ProcessingJobId}",
+                processingJobId);
+
             processingJob.Fail("Processing request could not be queued.");
+            RecordStatusTransition(ProcessingStatus.Failed);
 
             try
             {
                 await processingJobRepository.SaveAsync(processingJob, cancellationToken);
             }
-            catch
+            catch (Exception saveException)
             {
                 // Preserve the original publish failure for the HTTP response.
+                logger.LogError(
+                    saveException,
+                    "Failed to persist failed status for processing job {ProcessingJobId} after publish error",
+                    processingJobId);
             }
 
             throw;
         }
+
+        logger.LogInformation(
+            "Processing job {ProcessingJobId} queued for processing",
+            processingJobId);
 
         return processingJob;
     }
@@ -146,6 +203,8 @@ public sealed class ProcessingJobAppService(
         Guid processingJobId,
         CancellationToken cancellationToken)
     {
+        Activity.Current?.SetTag("video.id", processingJobId);
+
         var processingJob = await GetProcessingJobAsync(processingJobId, cancellationToken);
         EnsureCurrentUserOwns(processingJob);
 
@@ -210,6 +269,11 @@ public sealed class ProcessingJobAppService(
             resultFile.FileName,
             cancellationToken);
 
+        logger.LogInformation(
+            "Presigned download generated for result file {FileId} of processing job {ProcessingJobId}",
+            fileId,
+            processingJob.Id);
+
         return new FileDownloadResult
         {
             Url = download.Url,
@@ -233,13 +297,20 @@ public sealed class ProcessingJobAppService(
         if (processingJob.ResultFile is null || processingJob.Status != ProcessingStatus.Succeeded)
             throw new EntityNotFoundException("FileResult", fileId);
 
+        Activity.Current?.SetTag("video.id", processingJob.Id);
+
         return processingJob;
     }
 
     private void EnsureCurrentUserOwns(ProcessingJob processingJob)
     {
         if (!string.Equals(processingJob.UserId, currentUserService.UserId, StringComparison.Ordinal))
+        {
+            logger.LogWarning(
+                "Access denied to processing job {ProcessingJobId} because it does not belong to the current user",
+                processingJob.Id);
             throw new ForbiddenException("Processing job does not belong to the current user.");
+        }
     }
 
     private async Task<CreatedProcessingJobResult> ReplayCreateAsync(
@@ -247,11 +318,17 @@ public sealed class ProcessingJobAppService(
         CreateProcessingJobRequest request,
         CancellationToken cancellationToken)
     {
+        Activity.Current?.SetTag("video.id", processingJob.Id);
+
         EnsureSameCreationRequest(processingJob, request);
 
         if (processingJob.Status != ProcessingStatus.UploadPending)
             throw new ConflictException(
                 "Idempotency key has already been used by a processing job that is no longer accepting upload.");
+
+        logger.LogInformation(
+            "Creation replayed for processing job {ProcessingJobId} matched by idempotency key",
+            processingJob.Id);
 
         var upload = await storageService.CreatePresignedUploadAsync(
             processingJob.Id,
@@ -287,8 +364,21 @@ public sealed class ProcessingJobAppService(
     private static bool EqualOptional(string? stored, string? requested, StringComparison comparison) =>
         string.Equals(stored, NormalizeOptional(requested), comparison);
 
+    private static void RecordStatusTransition(ProcessingStatus status) =>
+        AppMetrics.VideoStatusTransitions.Add(1, new KeyValuePair<string, object?>(
+            "status", ProcessingStatusContractMapper.ToContract(status)));
+
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string RequireProfileValue(string? value, string fieldName)
+    {
+        var normalizedValue = NormalizeOptional(value);
+        if (normalizedValue is null)
+            throw new BusinessException($"Authenticated user profile must contain '{fieldName}'.");
+
+        return normalizedValue;
+    }
 
     private static VideoProcessingRequestedMessage ToRequestedMessage(ProcessingJob processingJob)
     {
