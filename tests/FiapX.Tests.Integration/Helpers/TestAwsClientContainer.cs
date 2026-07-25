@@ -1,7 +1,6 @@
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using Testcontainers.LocalStack;
-using System.IO;
 
 namespace FiapX.Tests.Integration.Helpers;
 

@@ -165,7 +165,7 @@ public sealed class ProcessingJobAppServiceTests
             .ReturnsAsync(new S3ObjectMetadata
             {
                 SizeBytes = request.InputFile.SizeBytes,
-                Checksum = request.InputFile.Checksum
+                Checksum = request.InputFile.Checksum,
             });
 
         _processingJobRepositoryMock
@@ -185,7 +185,7 @@ public sealed class ProcessingJobAppServiceTests
                 new CompleteProcessingJobUploadRequest
                 {
                     SizeBytes = request.InputFile.SizeBytes,
-                    Checksum = request.InputFile.Checksum
+                    Checksum = request.InputFile.Checksum,
                 },
                 CancellationToken.None));
 
@@ -214,7 +214,7 @@ public sealed class ProcessingJobAppServiceTests
             .ReturnsAsync(new S3ObjectMetadata
             {
                 SizeBytes = request.InputFile.SizeBytes,
-                Checksum = request.InputFile.Checksum
+                Checksum = request.InputFile.Checksum,
             });
 
         var result = await _service.CompleteUploadAsync(
@@ -222,7 +222,7 @@ public sealed class ProcessingJobAppServiceTests
             new CompleteProcessingJobUploadRequest
             {
                 SizeBytes = request.InputFile.SizeBytes,
-                Checksum = request.InputFile.Checksum
+                Checksum = request.InputFile.Checksum,
             },
             "completion-key-1",
             CancellationToken.None);
@@ -248,8 +248,8 @@ public sealed class ProcessingJobAppServiceTests
                 OriginalFileName = "video.mp4",
                 ContentType = "video/mp4",
                 SizeBytes = 1024,
-                Checksum = "abc123"
-            }
+                Checksum = "abc123",
+            },
         };
     }
 
@@ -294,9 +294,9 @@ public sealed class ProcessingJobAppServiceTests
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15),
             Headers = new Dictionary<string, string>
             {
-                ["Content-Type"] = contentType
+                ["Content-Type"] = contentType,
             },
-            S3Object = new S3ObjectReference("fiapx-input", $"uploads/{processingJobId}/{originalFileName}")
+            S3Object = new S3ObjectReference("fiapx-input", $"uploads/{processingJobId}/{originalFileName}"),
         };
     }
 }
