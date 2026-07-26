@@ -62,7 +62,7 @@ if (!app.Environment.IsProduction())
 
 app.UseHealthChecks("/health");
 
-app.Run();
+await app.RunAsync();
 
 public partial class Program
 {
